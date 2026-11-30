@@ -40,6 +40,12 @@ package() {
   install -Dm644 "${source_dir}/runtime/templates/git/"* "${payload_dir}/runtime/templates/git/"
   install -Dm644 "${source_dir}/runtime/commands.tsv" "${payload_dir}/runtime/commands.tsv"
   install -Dm644 "${source_dir}/runtime/completion/"* "${payload_dir}/runtime/completion/"
+  # WORKFLOW_SOURCE_DIR apunta a "$GIT_SETUP_ROOT/make/workflow"; sin este
+  # directorio 'git-setup config' no puede instalar los comandos gestionados
+  # en ~/.local/bin. El launcher y configuration.sh lo esperan en el payload.
+  install -d "${payload_dir}/make/workflow"
+  install -Dm755 "${source_dir}/make/workflow/"* "${payload_dir}/make/workflow/"
+  install -Dm755 "${source_dir}/make/workflow/.git-workflow" "${payload_dir}/make/workflow/.git-workflow"
   install -Dm755 "${srcdir}/${pkgname}" "${pkgdir}/usr/bin/${pkgname}"
   install -Dm644 /dev/stdin "${pkgdir}/usr/share/applications/${pkgname}.desktop" << 'DESKTOP_ENTRY'
 [Desktop Entry]

@@ -154,7 +154,7 @@ jobs:
           test -x /opt/git-setup/git-setup
           # El launcher resuelve $scrDir/runtime, así que el payload debe
           # traer el runtime anidado, commands.tsv y completion incluidos.
-          for subdir in runtime/helper runtime/lib runtime/scripts runtime/templates/git runtime/completion; do
+          for subdir in runtime/helper runtime/lib runtime/scripts runtime/templates/git runtime/completion make/workflow; do
             test -d "/opt/git-setup/${subdir}"
             [[ -n "$(ls -A "/opt/git-setup/${subdir}")" ]] || {
               echo "/opt/git-setup/${subdir} quedó vacío" >&2
@@ -162,12 +162,21 @@ jobs:
             }
           done
           test -f /opt/git-setup/runtime/commands.tsv
+          test -f /opt/git-setup/make/workflow/.git-workflow
           test -f /usr/share/applications/git-setup.desktop
           # Smoke sin estado: el launcher instalado debe correr, no solo
           # existir. Ambos entrypoints deben resolver su runtime.
           TERM=dumb /usr/bin/git-setup help > /dev/null
           TERM=dumb /opt/git-setup/git-setup help > /dev/null
-          echo "instalación verificada: /usr/bin/git-setup, /opt/git-setup y la desktop entry presentes; el launcher corre desde ambas rutas"
+          # 'config' copia los companion scripts desde make/workflow a
+          # ~/.local/bin; verificar que el payload instalado los trae.
+          for companion in .git-workflow a c cm ac p l st s d lg af fuck bye clean df fc fm; do
+            test -f "/opt/git-setup/make/workflow/${companion}" || {
+              echo "falta el workflow companion ${companion}" >&2
+              exit 1
+            }
+          done
+          echo "instalación verificada: /usr/bin/git-setup, /opt/git-setup, make/workflow y la desktop entry presentes; el launcher corre desde ambas rutas"
 
       - name: Upload the package artifact
         uses: actions/upload-artifact@v4
