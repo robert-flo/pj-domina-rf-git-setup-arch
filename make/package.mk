@@ -6,7 +6,7 @@
 
 SOURCE_DIR ?= $(GIT_SETUP_SOURCE_DIR)
 
-.PHONY: help-package build install reinstall clean test test-local test-automation update-upstream lint srcinfo-check
+.PHONY: all help-package build install reinstall clean test test-local test-automation update-upstream lint srcinfo-check
 
 # ═══════════════════════════════════════════════════════════════
 # 📚 HELP-PACKAGE - Show package workflow targets
@@ -14,6 +14,7 @@ SOURCE_DIR ?= $(GIT_SETUP_SOURCE_DIR)
 help-package: ## Show package maintenance targets
 	@printf "$(CYAN)Package maintenance targets$(NC)\n"
 	@printf "$(CYAN)────────────────────────────────────────────────────────────────────────────────$(NC)\n"
+	@printf "  make all               One-pass: clean, update upstream, build, and install\n"
 	@printf "  make build             Build the Arch package with makepkg -s\n"
 	@printf "  make install           Build or reuse, then install with makepkg -si\n"
 	@printf "  make reinstall         Cleanly rebuild and install with makepkg -Cfi\n"
@@ -213,3 +214,6 @@ ifndef EMBEDDED
 	@printf "  • install the package:          $(BLUE)make install$(NC)\n"
 	@printf "  • remove generated artifacts:   $(BLUE)make clean$(NC)\n\n"
 endif
+
+all: clean update-upstream build install ## One-pass: clean, update upstream, build, and install
+	@:
