@@ -1,4 +1,12 @@
-pkg/
+# Lo manda robert-flo/pj-template-arch (plantillas/hijo/gitignore); no lo edites en el hijo:
+# ./pa lo regenera. El template vive en .pa/ y los artefactos de build no se versionan.
+/.pa/
+
+# Artefactos de build de Arch
 src/
-*.pkg.tar.*
-git-setup-*.tar.gz
+pkg/
+*.pkg.tar.zst
+*.pkg.tar.xz
+*.tar.gz
+*.tar.bz2
+*.part

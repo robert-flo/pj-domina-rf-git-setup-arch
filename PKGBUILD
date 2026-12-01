@@ -1,10 +1,6 @@
 pkgname=git-setup
-# La versión rastreable la calcula el job de CI (package.yml) y la entrega
-# por PKGVER: base.r<N>.<shortsha>, con N de `git describe --long` sobre el
-# sha empaquetado (sin tags, total de commits). Sin PKGVER, makepkg local
-# usa la base del último release empaquetado.
-pkgver="${PKGVER:-0.2.0}"
-pkgrel=3
+pkgver=0.3.0
+pkgrel=1
 pkgdesc='Configure Git, GitHub, SSH and GPG interactively'
 arch=('any')
 url='https://github.com/robert-flo/pj-domina-rf-git-setup'
@@ -12,11 +8,11 @@ license=('MIT')
 options=('!debug')
 depends=('git' 'github-cli' 'gnupg' 'openssh' 'git-delta')
 source=(
-  "${pkgname}-${pkgver}.tar.gz"
+  "${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz"
   "${pkgname}"
 )
 sha256sums=(
-  'SKIP'
+  '8f9fe754d5b62f3a8b0f213ffde92aafd44848cab83baeab1d5b0520ff001aba'
   'e1940018f1f1f042fdb697fdfcf022076cfcd2821c3689aaa3fd5c6d3583f150'
 )
 

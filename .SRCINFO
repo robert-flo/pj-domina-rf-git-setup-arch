@@ -1,7 +1,7 @@
 pkgbase = git-setup
 	pkgdesc = Configure Git, GitHub, SSH and GPG interactively
-	pkgver = 0.2.0
-	pkgrel = 3
+	pkgver = 0.3.0
+	pkgrel = 1
 	url = https://github.com/robert-flo/pj-domina-rf-git-setup
 	arch = any
 	license = MIT
@@ -11,9 +11,9 @@ pkgbase = git-setup
 	depends = openssh
 	depends = git-delta
 	options = !debug
-	source = git-setup-0.2.0.tar.gz
+	source = git-setup-0.3.0.tar.gz::https://github.com/robert-flo/pj-domina-rf-git-setup/archive/refs/tags/v0.3.0.tar.gz
 	source = git-setup
-	sha256sums = SKIP
+	sha256sums = 8f9fe754d5b62f3a8b0f213ffde92aafd44848cab83baeab1d5b0520ff001aba
 	sha256sums = e1940018f1f1f042fdb697fdfcf022076cfcd2821c3689aaa3fd5c6d3583f150
 
 pkgname = git-setup

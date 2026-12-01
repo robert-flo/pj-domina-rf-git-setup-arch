@@ -12,6 +12,13 @@
 
 set -Eeuo pipefail
 
+# Validador manual: necesita docker en el host. El CI generado no trae docker,
+# así que correrlo allí muere antes de empezar (hallazgo de la migración, issue #15).
+if [[ -n "${CI:-}" ]]; then
+  echo 'SKIP: en CI no hay docker, este validador es manual'
+  exit 0
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
 PACKAGE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"

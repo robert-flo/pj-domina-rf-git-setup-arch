@@ -1,8 +1,14 @@
+# Lo manda robert-flo/pj-template-arch (plantillas/hijo/workflows/update-upstream.yml); no lo
+# edites en el hijo: ./pa lo regenera con la fuente y el pkgname de paquete.yml.
+# T3 (issue #11): ciclo completo, el único driver es el cron 25 6 * * *: check + update + build +
+# install-test + artifact + commit, y solo si el cron encontró un cambio, publicación al canal de
+# paquete.yml en omarchy-personal-repo con scripts/publicar.sh (toolkit de omarchy-pkgs). El
+# workflow_dispatch repite todo menos publicar: a mano nunca sale al canal.
 name: Update package from upstream release
 
 on:
   schedule:
-    - cron: "23 6 * * *"
+    - cron: "25 6 * * *"
   workflow_dispatch:
 
 permissions:
@@ -13,11 +19,11 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  UPSTREAM_REPO: robert-flo/pj-domina-rf-git-setup
+  UPSTREAM_REPO: "robert-flo/pj-domina-rf-git-setup"
 
 jobs:
   update:
-    name: Check, build, and record package update
+    name: Check, build, install-test, and publish the package
     runs-on: ubuntu-latest
     container:
       image: archlinux:base-devel
@@ -26,41 +32,39 @@ jobs:
         shell: bash
 
     steps:
+      # archlinux:base-devel no trae git. Si checkout corre antes de instalarlo,
+      # actions/checkout descarga un ZIP sin .git y el commit final es imposible.
+      - name: Install git for checkout
+        run: |
+          set -Eeuo pipefail
+          pacman -Syu --noconfirm --needed git
+
       - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v4
 
       - name: Install automation tooling
         run: |
           set -Eeuo pipefail
-          pacman -Syu --noconfirm --needed curl git github-cli jq shellcheck
+          # rclone/gnupg/openssh los pide scripts/publicar.sh; solo se usan en el run del cron.
+          pacman -Syu --noconfirm --needed curl github-cli jq rclone gnupg openssh
 
-      - name: Re-checkout with complete Git history
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Validate automation contracts
-        run: |
-          set -Eeuo pipefail
-          test -x scripts/check_upstream.sh
-          test -x scripts/update_package.sh
-          test -x tests/test-upstream-automation.sh
-          bash -n scripts/*.sh tests/*.sh tests/lib/*.sh
-          shellcheck scripts/*.sh tests/*.sh tests/lib/*.sh
-          bash tests/test-upstream-automation.sh
-          bash tests/test-vendored-contract.sh
-
-      - name: Check latest stable upstream release
+      - name: "Check latest stable release of git-setup"
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -Eeuo pipefail
+          chmod +x scripts/*.sh
           scripts/check_upstream.sh
 
       - name: Report unchanged package
         if: steps.check.outputs.changed != 'true'
-        run: echo "PKGBUILD already matches upstream ${{ steps.check.outputs.upstream_tag }}."
+        run: |
+          if [ "${{ steps.check.outputs.sin_tags }}" = "true" ]; then
+            echo "La fuente no tiene tags estables todavía: nada que actualizar ni publicar."
+          else
+            echo "PKGBUILD already matches upstream ${{ steps.check.outputs.upstream_tag }}."
+          fi
 
       - name: Update PKGBUILD
         if: steps.check.outputs.changed == 'true'
@@ -93,34 +97,60 @@ jobs:
           su builder --shell /bin/bash --command \
             "cd '$GITHUB_WORKSPACE' && makepkg --force --nodeps --noconfirm"
 
+      - name: Install-test the built package
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          set -Eeuo pipefail
+          pkg_files=( ./*.pkg.tar.zst )
+          if (( ${#pkg_files[@]} != 1 )) || [[ ! -e "${pkg_files[0]}" ]]; then
+            echo "esperaba exactamente un .pkg.tar.zst construido" >&2
+            exit 1
+          fi
+          # makepkg construyó --nodeps: herdr y sus pares viven en [omarchy-personal], no en los
+          # repos oficiales. Instalar igual y verificar el registro de pacman, como el patrón.
+          pacman -U --noconfirm --nodeps --nodeps "${pkg_files[0]}"
+          pacman -Q "git-setup"
+
       - name: Upload package artifact
         if: steps.check.outputs.changed == 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@v4
         with:
-          name: git-setup-${{ steps.update.outputs.pkgver }}-${{ steps.update.outputs.pkgrel }}
+          name: "git-setup-${{ steps.update.outputs.pkgver }}-${{ steps.update.outputs.pkgrel }}"
           if-no-files-found: error
           path: "*.pkg.tar.zst"
 
-      - name: Checkout the sync mechanism from upstream
-        if: steps.check.outputs.changed == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ env.UPSTREAM_REPO }}
-          path: source-sync
-          token: ${{ github.token }}
-
-      # El ship va por PR con automerge en CI verde (ticket #8): nunca push
-      # directo a la default. El mecanismo vive en la fuente y es el mismo
-      # que el workflow sync-arch.yml; no toca el wrapper vendido.
-      - name: Ship package metadata by PR
+      - name: Commit package metadata
         if: steps.check.outputs.changed == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
-          TARGET_REPO: ${{ github.repository }}
-          ARCH_DIR: ${{ github.workspace }}
+          PKGVER: ${{ steps.update.outputs.pkgver }}
+          PKGREL: ${{ steps.update.outputs.pkgrel }}
         run: |
           set -Eeuo pipefail
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          git config user.name "Roberto Flores"
-          git config user.email "25asab015@ujmd.edu.sv"
-          bash "${{ github.workspace }}/source-sync/.github/scripts/sync-arch.sh" ship
+          # El step corre como root dentro del contenedor y el workspace es
+          # propiedad de builder; usar -C evita depender del cwd del runner.
+          git -C "$GITHUB_WORKSPACE" config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" add PKGBUILD .SRCINFO
+
+          if git -C "$GITHUB_WORKSPACE" diff --cached --quiet; then
+            echo "No package metadata changed."
+            exit 0
+          fi
+
+          git -C "$GITHUB_WORKSPACE" -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "chore: update package to v${PKGVER}-${PKGREL}"
+          git -C "$GITHUB_WORKSPACE" pull --rebase origin "$GITHUB_REF_NAME"
+          git -C "$GITHUB_WORKSPACE" push origin "HEAD:$GITHUB_REF_NAME"
+
+      - name: Publish to the package channel
+        # Solo el cron publica (issue #11): workflow_dispatch compila, instala y sube el artifact,
+        # pero la publicación al canal nunca corre a mano. La aserción estática de
+        # tests/test-publicar.sh mira esta condición exacta.
+        if: steps.check.outputs.changed == 'true' && github.event_name == 'schedule'
+        env:
+          SSH_DEPLOY_KEY: ${{ secrets.SSH_DEPLOY_KEY }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          set -Eeuo pipefail
+          scripts/publicar.sh ./*.pkg.tar.zst
