@@ -2,12 +2,14 @@
 
 # Resolve the latest stable upstream release and compare its generated source
 # archive with the version and checksum currently pinned in PKGBUILD.
+# Lo manda pj-template-arch (plantillas/hijo/scripts); no lo edites en el hijo.
+# Con UPSTREAM_REPO sin definir lee la `fuente` de paquete.yml (la dejan los hijos).
 
 set -Eeuo pipefail
 
-readonly UPSTREAM_REPO="${UPSTREAM_REPO:-robert-flo/pj-domina-rf-git-setup}"
-readonly PKGBUILD_PATH="${PKGBUILD_PATH:-PKGBUILD}"
-readonly OUTPUT_FILE="${GITHUB_OUTPUT:-}"
+PKGBUILD_PATH="${PKGBUILD_PATH:-PKGBUILD}"
+OUTPUT_FILE="${GITHUB_OUTPUT:-}"
+SUMMARY_FILE="${GITHUB_STEP_SUMMARY:-}"
 
 download_dir=""
 
@@ -18,6 +20,12 @@ die() {
 
 require_command() {
   command -v "$1" > /dev/null 2>&1 || die "$1 is required."
+}
+
+fuente_de_paquete() {
+  local f="${PAQUETE_YML:-paquete.yml}"
+  [[ -f "$f" ]] || die "no encuentro $f: corré desde la raíz del hijo -arch"
+  sed -nE 's/^fuente:[[:space:]]*["'"'"']?([^"'"'"' #]+).*$/\1/p' "$f" | head -n 1
 }
 
 read_current_pkgver() {
@@ -47,9 +55,14 @@ write_output() {
 }
 
 main() {
-  local release_json upstream_tag upstream_version archive_url
+  local upstream_repo upstream_tag upstream_version archive_url
   local current_pkgver current_checksum archive_checksum changed
+  local sin_tags=""
   local archive_path
+
+  upstream_repo="${UPSTREAM_REPO:-$(fuente_de_paquete)}"
+  [[ -n $upstream_repo ]] || die "paquete.yml no define una fuente: $PAQUETE_YML"
+  readonly UPSTREAM_REPO="$upstream_repo"
 
   require_command gh
   require_command jq
@@ -57,28 +70,33 @@ main() {
   require_command sha256sum
   [[ -f "$PKGBUILD_PATH" ]] || die "missing PKGBUILD: $PKGBUILD_PATH"
 
-  current_pkgver="$(read_current_pkgver)"
-  current_checksum="$(read_current_archive_checksum)"
-  [[ -n $current_pkgver ]] || die "PKGBUILD does not define pkgver: $PKGBUILD_PATH"
-
-  if ! release_json="$(gh api "repos/$UPSTREAM_REPO/releases/latest" 2>/dev/null)"; then
-    write_output changed "false"
-    write_output upstream_tag "none"
-    write_output upstream_version "none"
-    write_output current_pkgver "$current_pkgver"
-    write_output current_archive_sha256 "$current_checksum"
+  # GitHub releases can lag behind tags (v1.1.0/v1.1.1 existed before any
+  # release), so resolve the highest stable tag instead of releases/latest.
+  # Una fuente sin tags ni releases (el caso de rf-arch mientras su repo no
+  # existe) no mata el run: aviso en el resumen y exit 0 (issue #11).
+  upstream_tag="$(
+    gh api "repos/$UPSTREAM_REPO/tags" --jq '.[].name' 2>/dev/null \
+      | grep -E '^v[0-9]+([.][0-9]+)*$' \
+      | sort -V \
+      | tail -n 1
+  )" || sin_tags=true
+  if [[ -n "${sin_tags:-}" ]]; then
+    local aviso
+    aviso="$UPSTREAM_REPO no tiene tags estables vN.N todavía (o no se pudo leer la fuente): nada que actualizar ni publicar"
+    printf 'AVISO: %s\n' "$aviso" >&2
+    [[ -z "$SUMMARY_FILE" ]] || printf 'AVISO: %s\n' "$aviso" >> "$SUMMARY_FILE"
+    write_output changed false
+    write_output sin_tags true
     return 0
   fi
-
-  upstream_tag="$(jq -r '.tag_name // empty' <<< "$release_json")"
   [[ $upstream_tag =~ ^v([0-9]+([.][0-9]+)*)$ ]] \
-    || die "latest upstream release tag is not a stable vN.N version: ${upstream_tag:-<empty>}"
+    || die "no stable vN.N tag found in upstream: ${upstream_tag:-<empty>}"
   upstream_version="${BASH_REMATCH[1]}"
 
   archive_url="https://github.com/${UPSTREAM_REPO}/archive/refs/tags/${upstream_tag}.tar.gz"
-  download_dir="$(mktemp -d "${TMPDIR:-/tmp}/git-setup-upstream.XXXXXX")"
+  download_dir="$(mktemp -d "${TMPDIR:-/tmp}/pj-template-arch-upstream.XXXXXX")"
   trap 'rm -rf "$download_dir"' EXIT
-  archive_path="$download_dir/git-setup-${upstream_version}.tar.gz"
+  archive_path="$download_dir/upstream-${upstream_version}.tar.gz"
 
   curl --fail --location --silent --show-error \
     --retry 3 --retry-delay 2 \
@@ -87,13 +105,13 @@ main() {
   [[ $archive_checksum =~ ^[[:xdigit:]]{64}$ ]] \
     || die 'failed to calculate a valid SHA-256 checksum for the upstream archive.'
 
+  current_pkgver="$(read_current_pkgver)"
+  current_checksum="$(read_current_archive_checksum)"
+  [[ -n $current_pkgver ]] || die "PKGBUILD does not define pkgver: $PKGBUILD_PATH"
+
   changed=false
-  # Con el contrato nuevo de pipeline (tarball al vuelo desde dispatch),
-  # PKGBUILD fija 'SKIP' en sha256sums; no se debe registrar cambio que pise SKIP.
-  if [[ $current_checksum != "SKIP" ]]; then
-    if [[ $upstream_version != "$current_pkgver" || $archive_checksum != "$current_checksum" ]]; then
-      changed=true
-    fi
+  if [[ $upstream_version != "$current_pkgver" || $archive_checksum != "$current_checksum" ]]; then
+    changed=true
   fi
 
   write_output changed "$changed"

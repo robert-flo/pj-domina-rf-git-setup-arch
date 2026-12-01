@@ -9,6 +9,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
 PACKAGE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 readonly PACKAGE_DIR
+# El PKGBUILD es multi-fuente: el archive del tag es la primera entrada y el
+# launcher vendido la segunda. update_package solo toca el primer checksum.
+readonly SOURCE_ARCHIVE_LINE='  "${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz"'
+readonly SOURCE_LAUNCHER_LINE='  "${pkgname}"'
+readonly LAUNCHER_SHA='e1940018f1f1f042fdb697fdfcf022076cfcd2821c3689aaa3fd5c6d3583f150'
 
 test_dir=""
 
@@ -30,11 +35,6 @@ expect_fail() {
   fi
 }
 
-check_pkgbuild_preserves_skip() {
-  local path="$1"
-  grep -Fxq "  'SKIP'" "$path" || die "missing '  'SKIP'' in $path"
-}
-
 setup() {
   test_dir="$(mktemp -d "${TMPDIR:-/tmp}/git-setup-automation-test.XXXXXX")"
   trap 'rm -rf "$test_dir"' EXIT
@@ -43,7 +43,18 @@ setup() {
 
   cat > "$test_dir/bin/gh" <<'MOCK_GH'
 #!/usr/bin/env bash
-printf '%s\n' '{"tag_name":"v9.8.7"}'
+# El contrato de la plantilla resuelve el tag estable con
+# `gh api repos/<fuente>/tags --jq '.[].name'`: nada de releases/latest.
+# Sin tags (o con el repo ausente) la lista sale vacía o el llamado falla y
+# el script sale limpio con el aviso (issue #11).
+if [[ -n ${MOCK_GH_REPO_MISSING:-} ]]; then
+  printf 'gh: Not Found (HTTP 404)\n' >&2
+  exit 1
+fi
+if [[ -n ${MOCK_GH_NO_RELEASES:-} ]]; then
+  exit 0
+fi
+printf '%s\n' 'v9.8.7'
 MOCK_GH
 
   cat > "$test_dir/bin/curl" <<'MOCK_CURL'
@@ -62,10 +73,16 @@ done
 printf '%s\n' 'deterministic upstream archive fixture' > "$output"
 MOCK_CURL
 
-  chmod +x "$test_dir/bin/gh" "$test_dir/bin/curl"
+  cat > "$test_dir/bin/jq" <<'MOCK_JQ'
+#!/usr/bin/env bash
+# Stub: check_upstream.sh lo exige con require_command y no lo llama (el
+# --jq de gh api corre dentro de gh). El ci.yml generado no instala jq.
+exit 0
+MOCK_JQ
+  chmod +x "$test_dir/bin/gh" "$test_dir/bin/curl" "$test_dir/bin/jq"
 }
 
-test_check_reports_unchanged_when_pkgbuild_uses_skip() {
+test_check_detects_release() {
   local output_file="$test_dir/check-output"
   local expected_checksum
 
@@ -75,27 +92,97 @@ test_check_reports_unchanged_when_pkgbuild_uses_skip() {
     GITHUB_OUTPUT="$output_file" \
     "$PACKAGE_DIR/scripts/check_upstream.sh" > /dev/null
 
-  assert_file_line 'changed=false' "$output_file"
+  assert_file_line 'changed=true' "$output_file"
   assert_file_line 'upstream_tag=v9.8.7' "$output_file"
   assert_file_line 'upstream_version=9.8.7' "$output_file"
   assert_file_line "archive_sha256=$expected_checksum" "$output_file"
-  assert_file_line 'current_archive_sha256=SKIP' "$output_file"
 }
 
-test_update_preserves_skip_contract() {
+test_check_exits_clean_without_releases() {
+  local output_file="$test_dir/no-releases-output"
+  local log="$test_dir/no-releases.log"
+  local status=0
+
+  MOCK_GH_NO_RELEASES=1 \
+    PATH="$test_dir/bin:$PATH" \
+    PKGBUILD_PATH="$test_dir/PKGBUILD" \
+    GITHUB_OUTPUT="$output_file" \
+    "$PACKAGE_DIR/scripts/check_upstream.sh" >"$log" 2>&1 || status=$?
+
+  [[ $status -eq 0 ]] \
+    || die "an upstream without releases must exit 0 (got $status): $(cat "$log")"
+  grep -q 'nada que actualizar' "$log" \
+    || die "missing the no-releases report: $(cat "$log")"
+  grep -qxF 'changed=false' "$output_file" \
+    || die "a run without tags must record changed=false: $(cat "$output_file")"
+  grep -qxF 'sin_tags=true' "$output_file" \
+    || die "a run without tags must record sin_tags=true: $(cat "$output_file")"
+}
+
+test_check_survives_missing_upstream_repo() {
+  local log="$test_dir/repo-missing.log"
+  local status=0
+
+  MOCK_GH_REPO_MISSING=1 \
+    PATH="$test_dir/bin:$PATH" \
+    PKGBUILD_PATH="$test_dir/PKGBUILD" \
+    "$PACKAGE_DIR/scripts/check_upstream.sh" >"$log" 2>&1 || status=$?
+
+  [[ $status -eq 0 ]] \
+    || die "a missing upstream repo must not fail the run (issue #11): $(cat "$log")"
+  grep -q 'nada que actualizar' "$log" \
+    || die "missing the unreadable-source report: $(cat "$log")"
+}
+
+test_update_changes_version_and_resets_release() {
   local checksum
   checksum="$(printf '%s\n' 'deterministic upstream archive fixture' | sha256sum | awk '{print $1}')"
-
-  cp "$test_dir/PKGBUILD" "$test_dir/PKGBUILD.before"
 
   PKGBUILD_PATH="$test_dir/PKGBUILD" \
     UPSTREAM_VERSION=9.8.7 \
     ARCHIVE_SHA256="$checksum" \
     "$PACKAGE_DIR/scripts/update_package.sh" > /dev/null
 
-  check_pkgbuild_preserves_skip "$test_dir/PKGBUILD"
-  cmp -s "$test_dir/PKGBUILD" "$test_dir/PKGBUILD.before" \
-    || die 'update_package.sh modificó PKGBUILD a pesar del contrato SKIP'
+  assert_file_line 'pkgver=9.8.7' "$test_dir/PKGBUILD"
+  assert_file_line 'pkgrel=1' "$test_dir/PKGBUILD"
+  assert_file_line "  '$checksum'" "$test_dir/PKGBUILD"
+  # Multi-fuente: el update toca solo el primer checksum; el del launcher
+  # vendido queda intacto.
+  assert_file_line "  '$LAUNCHER_SHA'" "$test_dir/PKGBUILD"
+  # El launcher sigue entrando como fuente local.
+  assert_file_line "$SOURCE_LAUNCHER_LINE" "$test_dir/PKGBUILD"
+}
+
+test_pkgbuild_uses_tag_archive() {
+  assert_file_line "$SOURCE_ARCHIVE_LINE" "$PACKAGE_DIR/PKGBUILD"
+  assert_file_line "$SOURCE_LAUNCHER_LINE" "$PACKAGE_DIR/PKGBUILD"
+  assert_file_line "url='https://github.com/robert-flo/pj-domina-rf-git-setup'" "$PACKAGE_DIR/PKGBUILD"
+}
+
+test_check_sees_matching_package() {
+  local output_file="$test_dir/matching-output"
+
+  PATH="$test_dir/bin:$PATH" \
+    PKGBUILD_PATH="$test_dir/PKGBUILD" \
+    GITHUB_OUTPUT="$output_file" \
+    "$PACKAGE_DIR/scripts/check_upstream.sh" > /dev/null
+
+  assert_file_line 'changed=false' "$output_file"
+}
+
+test_same_version_checksum_change_increments_release() {
+  local checksum
+  checksum="$(printf 'b%.0s' {1..64})"
+
+  PKGBUILD_PATH="$test_dir/PKGBUILD" \
+    UPSTREAM_VERSION=9.8.7 \
+    ARCHIVE_SHA256="$checksum" \
+    "$PACKAGE_DIR/scripts/update_package.sh" > /dev/null
+
+  assert_file_line 'pkgver=9.8.7' "$test_dir/PKGBUILD"
+  assert_file_line 'pkgrel=2' "$test_dir/PKGBUILD"
+  assert_file_line "  '$checksum'" "$test_dir/PKGBUILD"
+  assert_file_line "  '$LAUNCHER_SHA'" "$test_dir/PKGBUILD"
 }
 
 # ---------------------------------------------------------------------- #
@@ -130,22 +217,15 @@ test_contract_survives_deletion_of_each_rule() {
   expect_fail 'AGENTS.md sin el piso del CI' check_agents_capability_contract "$no_ci"
 }
 
-test_revived_flow_overwriting_skip_fails() {
-  local checksum
-  checksum="$(printf '%s\n' 'deterministic upstream archive fixture' | sha256sum | awk '{print $1}')"
-  local mutated="$test_dir/PKGBUILD.revived"
-
-  # Simula el flujo viejo revivido pisando SKIP con el checksum fijo del release
-  sed "s/'SKIP'/'${checksum}'/" "$test_dir/PKGBUILD" > "$mutated"
-
-  expect_fail 'flujo revivido pisa SKIP con checksum fijo' check_pkgbuild_preserves_skip "$mutated"
-}
-
 main() {
   setup
-  test_check_reports_unchanged_when_pkgbuild_uses_skip
-  test_update_preserves_skip_contract
-  test_revived_flow_overwriting_skip_fails
+  test_pkgbuild_uses_tag_archive
+  test_check_detects_release
+  test_check_exits_clean_without_releases
+  test_check_survives_missing_upstream_repo
+  test_update_changes_version_and_resets_release
+  test_check_sees_matching_package
+  test_same_version_checksum_change_increments_release
   test_agents_declares_capability_contract
   test_contract_survives_deletion_of_each_rule
   printf 'PASS: upstream automation contracts\n'

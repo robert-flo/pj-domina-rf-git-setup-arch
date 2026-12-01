@@ -8,8 +8,8 @@
 # 4c: el archivo vendido sigue siendo el wrapper (su primera instruccion
 #     ejecutable es exec de /opt/<pkgname>/...); un espejo accidental del
 #     launcher de la fuente muere aqui, no en produccion.
-# Ademas: el cron de update-upstream no empuja directo a la rama default;
-# el ship va por PR con automerge en CI verde.
+# Ademas: el cron de update-upstream es el unico driver del ship (diseno
+# cerrado, issue #15): el commit del paquete sale directo a la rama default.
 
 set -Eeuo pipefail
 
@@ -89,10 +89,10 @@ guard_4c() { # guard_4c <vendored> <pkgname>
   return 0
 }
 
-# El cron no empuja directo a la rama default: el ship va por PR.
-guard_cron_no_push() { # guard_cron_no_push <workflow>
-  if grep -q 'git push' "$1"; then
-    printf 'el cron de update-upstream empuja directo con git push\n' >&2
+# El cron es el unico driver: el commit del paquete sale directo a la default.
+guard_cron_ship_directo() { # guard_cron_ship_directo <workflow>
+  if ! grep -qF 'push origin "HEAD:$GITHUB_REF_NAME"' "$1"; then
+    printf 'el cron de update-upstream no empuja el commit del paquete\n' >&2
     return 1
   fi
   return 0
@@ -122,10 +122,10 @@ main() {
     fail_test "4c: el vendido dejo de ser el wrapper"
   fi
 
-  if guard_cron_no_push "$WORKFLOW_PATH"; then
-    ok "el cron no empuja directo a la default"
+  if guard_cron_ship_directo "$WORKFLOW_PATH"; then
+    ok "el cron empuja el commit del paquete directo a la default"
   else
-    fail_test "el cron empuja directo a la default"
+    fail_test "el cron no empuja el commit del paquete"
   fi
 
   # Mutaciones: cada una debe morir en su guard.
@@ -151,13 +151,11 @@ main() {
     ok "mutacion espejo-del-launcher: muere en el guard 4c"
   fi
 
-  cp "$WORKFLOW_PATH" "$m3"
-  # shellcheck disable=SC2016 # linea literal que el guard busca
-  printf '          git push origin "HEAD:$GITHUB_REF_NAME"\n' >> "$m3"
-  if guard_cron_no_push "$m3"; then
-    fail_test "mutacion push-directo: el guard del cron no la cubre"
+  sed '/push origin/d' "$WORKFLOW_PATH" > "$m3"
+  if guard_cron_ship_directo "$m3"; then
+    fail_test "mutacion sin-push: el guard del cron no la cubre"
   else
-    ok "mutacion push-directo: muere en el guard del cron"
+    ok "mutacion sin-push: muere en el guard del cron"
   fi
 
   printf '%d ok, %d fail\n' "$PASS" "$FAIL"

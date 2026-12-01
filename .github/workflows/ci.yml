@@ -1,24 +1,31 @@
+# Lo manda robert-flo/pj-template-arch (plantillas/hijo/workflows/ci.yml); no lo edites en el hijo.
 name: ci
 on: [push, pull_request]
+
+permissions:
+  contents: read
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
     steps:
+      - name: Install tools
+        run: |
+          set -Eeuo pipefail
+          pacman -Syu --noconfirm --needed git shellcheck
+
       - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v4
 
-      - name: Install shellcheck
+      - name: Validate PKGBUILD, .SRCINFO and scripts
         run: |
           set -Eeuo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq shellcheck
-
-      - name: Validate offline test suites
-        run: |
-          set -Eeuo pipefail
-          bash -n PKGBUILD scripts/*.sh tests/*.sh tests/lib/*.sh
-          shellcheck scripts/*.sh tests/*.sh tests/lib/*.sh
-          bash tests/test-upstream-automation.sh
-          bash tests/test-vendored-contract.sh
-          bash tests/test-package-workflow.sh
+          bash -n PKGBUILD scripts/*.sh tests/*.sh
+          shellcheck -S warning scripts/*.sh tests/*.sh
+          bash tests/*.sh
+          useradd --create-home builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          su builder --shell /bin/bash --command "cd '$GITHUB_WORKSPACE' && makepkg --printsrcinfo" > /tmp/generated.SRCINFO
+          diff -u .SRCINFO /tmp/generated.SRCINFO

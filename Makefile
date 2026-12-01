@@ -1,36 +1,32 @@
-# ═══════════════════════════════════════════════════════════════
-# 📦 GIT-SETUP PACKAGE - Maintainer command center
-# ═══════════════════════════════════════════════════════════════
-# 🎯 Purpose: Build, install, validate, and clean the Arch package
-# 📎 Details: Package, Git, and alias workflows live in ./make/
-
+# Atajos del hijo -arch: lo manda robert-flo/pj-template-arch (plantillas/hijo/Makefile); no lo
+# edites en el hijo (./pa regenera). Modelo ravn-webapps-arch: make all en una pasada.
 .DEFAULT_GOAL := help
 
-RED := \033[0;31m
-GREEN := \033[0;32m
-YELLOW := \033[0;33m
-BLUE := \033[0;34m
-CYAN := \033[0;36m
-DIM := \033[2m
-NC := \033[0m
+.PHONY: help all build install clean update-upstream sync listo check
 
-include make/package.mk
-include make/git.mk
-include make/aliases.mk
+help:
+	@awk 'BEGIN {FS = ":.*## "} /^[a-z0-9-]+:.*## / {printf "  %-16s %s\n", $$1, $$2}' $(firstword $(MAKEFILE_LIST))
 
-# ═══════════════════════════════════════════════════════════════
-# 🧭 HELP - Show the available package workflows
-# ═══════════════════════════════════════════════════════════════
-.PHONY: help
-help: ## Show all git-setup package commands
-	@printf "\n"
-	@printf "$(CYAN)═════════════════════════════════════════════════════════════════════════════════\n$(NC)"
-	@printf "$(CYAN)  📦 git-setup · package maintainer command center\n$(NC)"
-	@printf "$(CYAN)═════════════════════════════════════════════════════════════════════════════════\n$(NC)"
-	@printf "\n"
-	@printf "  $(DIM)Build locally, validate in disposable containers, and keep the checkout clean.\n$(NC)"
-	@printf "  $(DIM)Use SOURCE_DIR=/path/to/source for validations that need the source repository.\n$(NC)"
-	@printf "\n"
-	@$(MAKE) --no-print-directory help-package
-	@$(MAKE) --no-print-directory help-git
-	@$(MAKE) --no-print-directory help-aliases
+all: clean update-upstream build install ## Clean, update from upstream, build and install in one pass
+
+build: ## Build package with makepkg
+	makepkg -s --noconfirm
+
+install: ## Build and install locally (makepkg -si)
+	makepkg -si --noconfirm
+
+update-upstream: ## Check and update PKGBUILD from upstream, then refresh .SRCINFO
+	scripts/update-local.sh
+	makepkg --printsrcinfo > .SRCINFO
+
+clean: ## Clean build artifacts
+	rm -rf src pkg *.tar.gz *.pkg.tar.zst
+
+sync: ## Sube template_ref al último main de pj-template-arch, regenera y corre check
+	@./pa sync
+
+listo: ## git pull + template + generar + check
+	@./pa listo
+
+check: ## Corre ./pa check (genera y verifica)
+	@./pa check

@@ -1,11 +1,11 @@
 # AGENTS.md
 
 Repo de empaquetado Arch del dúo `pj-domina-rf-git-setup` / `pj-domina-rf-git-setup-arch`.
-La fuente del paquete (contrato del launcher y del código instalado) vive en
-`pj-domina-rf-git-setup`; acá viven el PKGBUILD, el workflow `package.yml` y la
-publicación al repo personal. Los cambios de empaquetado nacen en este repo y
-los demás `-arch` del proyecto heredan (spec despliegue-duo-arch-por-commit v2,
-ticket 4/5).
+Hijo `-arch` de pj-template-arch en modo dependencia: la fuente del paquete vive en
+`pj-domina-rf-git-setup` (anclada a su último tag estable vN.N) y la plantilla genera
+el Makefile, `pa`, los scripts y los workflows (cron de update `25 6 * * *`, ci, caller
+de sync); el launcher `git-setup` de `/usr/bin` sigue vendido en este repo. El contenido
+previo a la estandarización vive en la rama `legacy` (solo lectura).
 
 ## Pruebas por capacidad
 

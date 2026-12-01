@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# pa — arranque de un hijo -arch de robert-flo/pj-template-arch (modo dependencia).
+# Lo manda pj-template-arch (plantillas/hijo/pa); no lo edites en el hijo.
+#   ./pa            trae pj-template-arch al SHA de `template_ref` (paquete.yml) en .pa/tpl y
+#                   genera Makefile, scripts/, .gitignore y los workflows. Corrélo después de
+#                   cada clone o pull.
+#   ./pa check      trae el template, genera y corre scripts/check.sh de la plantilla (valida
+#                   paquete.yml, bash -n, shellcheck y la consistencia PKGBUILD/.SRCINFO).
+#   ./pa sync       sube `template_ref` al último main de pj-template-arch, regenera y corre
+#                   ./pa check sin hacer commit. Atajo: make sync.
+#   ./pa listo      git pull + template + generar + check. Atajo: make listo.
+# Auth: PJ_TEMPLATE_TOKEN si está; si no, `gh auth git-credential`. PJ_TEMPLATE_DIR=<checkout>
+# usa una plantilla local en vez de bajarla (pruebas). Python: crea .pa/venv (PyYAML +
+# jsonschema) la primera vez; PY=<python> lo reemplaza y PA_VENV_SOLO=1 fuerza el venv (pruebas).
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+raiz="$PWD"
+repo="robert-flo/pj-template-arch"
+tpl="${PJ_TEMPLATE_DIR:-$raiz/.pa/tpl}"
+
+morir() { echo "pa: $*" >&2; exit 1; }
+
+ref_actual() {
+  [ -f paquete.yml ] || morir "falta paquete.yml: este script corre en la raíz de un hijo -arch"
+  sed -nE 's/^template_ref:[[:space:]]*["'"'"']?([0-9a-f]{40}).*$/\1/p' paquete.yml | head -n 1
+}
+
+py() { # imprime un python con PyYAML y jsonschema; si falta, arma .pa/venv con el requirements.txt del template
+  if [ -n "${PY:-}" ]; then echo "$PY"; return; fi
+  # PA_VENV_SOLO=1 (solo para las pruebas) salta el python del sistema y obliga al venv.
+  if [ "${PA_VENV_SOLO:-0}" != 1 ] && python3 -c 'import yaml, jsonschema' >/dev/null 2>&1; then echo python3; return; fi
+  local v="$raiz/.pa/venv"
+  if [ ! -x "$v/bin/python" ]; then
+    echo "pa: creando venv en $v" >&2
+    python3 -m venv "$v" || morir "no pude crear .pa/venv con python3 -m venv (¿falta python-venv?)"
+    "$v/bin/python" -m pip install -q --disable-pip-version-check -r "$tpl/requirements.txt" >/dev/null \
+      || morir "no pude instalar PyYAML y jsonschema en .pa/venv"
+  fi
+  echo "$v/bin/python"
+}
+
+traer() { # deja $tpl en el SHA de template_ref
+  if [ -n "${PJ_TEMPLATE_DIR:-}" ]; then tpl="$(cd "$PJ_TEMPLATE_DIR" && pwd)"; return; fi
+  if [ ! -d "$tpl/.git" ]; then
+    mkdir -p "$tpl"
+    git init -q "$tpl"
+    git -C "$tpl" remote add origin "https://github.com/$repo.git"
+  fi
+  git -C "$tpl" fetch --depth 1 origin "$(ref_actual)"
+  git -C "$tpl" checkout -q --detach "$(git -C "$tpl" rev-parse FETCH_HEAD)"
+}
+
+# El python resuelto invoca a generar.py: la shebang del script ignoraría PY y correría
+# con el python del sistema, que puede no tener los módulos (hallazgo de run, tests/test-pa.sh).
+generar() { PJ_RAIZ="$raiz" "$(py)" "$tpl/scripts/generar.py"; }
+
+case "${1:-generar}" in
+  ""|generar)
+    traer; generar
+    ;;
+  check)
+    traer; PJ_RAIZ="$raiz" PY="$(py)" bash "$tpl/scripts/check.sh"
+    ;;
+  sync)
+    nuevo=""
+    if [ -n "${PJ_TEMPLATE_DIR:-}" ]; then
+      nuevo="$(git -C "$PJ_TEMPLATE_DIR" rev-parse HEAD)"
+    else
+      nuevo="$(git ls-remote "https://github.com/$repo.git" main | cut -f1)"
+    fi
+    if [[ ! $nuevo =~ ^[0-9a-f]{40}$ ]]; then
+      morir "no pude leer el main de $repo (salida: ${nuevo:-<vacía>})"
+    fi
+    viejo="$(ref_actual)"
+    [ "$nuevo" = "$viejo" ] && { echo "pa: template_ref ya está en $nuevo; nada que hacer"; exit 0; }
+    sed -i "s/^template_ref:.*/template_ref: \"$nuevo\"/" paquete.yml
+    traer
+    generar
+    PJ_RAIZ="$raiz" PY="$(py)" bash "$tpl/scripts/check.sh"
+    echo "pa: template_ref actualizado a $nuevo; revisá el diff y hacé commit"
+    ;;
+  listo)
+    git pull --rebase --autostash
+    "$0" generar
+    "$0" check
+    ;;
+  *)
+    morir "no conozco $1 (generar, check, sync, listo)"
+    ;;
+esac
