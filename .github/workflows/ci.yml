@@ -14,7 +14,7 @@ jobs:
       - name: Install tools
         run: |
           set -Eeuo pipefail
-          pacman -Syu --noconfirm --needed git shellcheck
+          pacman -Syu --noconfirm --needed git shellcheck jq
 
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -22,10 +22,25 @@ jobs:
       - name: Validate PKGBUILD, .SRCINFO and scripts
         run: |
           set -Eeuo pipefail
-          bash -n PKGBUILD scripts/*.sh tests/*.sh
-          shellcheck -S warning scripts/*.sh tests/*.sh
-          bash tests/*.sh
-          useradd --create-home builder
-          chown -R builder:builder "$GITHUB_WORKSPACE"
-          su builder --shell /bin/bash --command "cd '$GITHUB_WORKSPACE' && makepkg --printsrcinfo" > /tmp/generated.SRCINFO
-          diff -u .SRCINFO /tmp/generated.SRCINFO
+          # Hijo dormido (fuente sin tags, rf-arch): sin PKGBUILD ni tests el check sigue
+          # verde con avisos; lo que sí existe se verifica igual (hallazgo, issue #15).
+          if [[ -f PKGBUILD ]]; then
+            bash -n PKGBUILD
+          else
+            echo 'AVISO: hijo sin PKGBUILD todavía (fuente sin tags): salto el check de PKGBUILD'
+          fi
+          bash -n scripts/*.sh
+          if compgen -G 'tests/*.sh' >/dev/null; then
+            bash -n tests/*.sh
+            shellcheck -S warning tests/*.sh
+            bash tests/*.sh
+          else
+            echo 'AVISO: hijo sin tests todavía: salto la sintaxis, el shellcheck y los tests'
+          fi
+          shellcheck -S warning scripts/*.sh
+          if [[ -f PKGBUILD && -f .SRCINFO ]]; then
+            useradd --create-home builder
+            chown -R builder:builder "$GITHUB_WORKSPACE"
+            su builder --shell /bin/bash --command "cd '$GITHUB_WORKSPACE' && makepkg --printsrcinfo" > /tmp/generated.SRCINFO
+            diff -u .SRCINFO /tmp/generated.SRCINFO
+          fi

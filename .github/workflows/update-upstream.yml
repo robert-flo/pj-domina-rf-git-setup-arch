@@ -51,7 +51,10 @@ jobs:
       - name: "Check latest stable release of git-setup"
         id: check
         env:
-          GH_TOKEN: ${{ github.token }}
+          # El github.token no cruza repos: para la fuente privada de un hijo
+          # (ravn-home-common) hace falta el PAT del runbook cargado en
+          # PJ_TEMPLATE_TOKEN; si no está, se degrada al github.token (issue #15).
+          GH_TOKEN: ${{ secrets.PJ_TEMPLATE_TOKEN || github.token }}
         run: |
           set -Eeuo pipefail
           chmod +x scripts/*.sh

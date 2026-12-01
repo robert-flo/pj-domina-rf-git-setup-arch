@@ -68,7 +68,6 @@ main() {
   require_command jq
   require_command curl
   require_command sha256sum
-  [[ -f "$PKGBUILD_PATH" ]] || die "missing PKGBUILD: $PKGBUILD_PATH"
 
   # GitHub releases can lag behind tags (v1.1.0/v1.1.1 existed before any
   # release), so resolve the highest stable tag instead of releases/latest.
@@ -89,6 +88,9 @@ main() {
     write_output sin_tags true
     return 0
   fi
+  # Con tags el hijo sí necesita su PKGBUILD para comparar y actualizar; sin él es
+  # un hijo incompleto y el run muere con el error claro (issue #15).
+  [[ -f "$PKGBUILD_PATH" ]] || die "missing PKGBUILD: $PKGBUILD_PATH"
   [[ $upstream_tag =~ ^v([0-9]+([.][0-9]+)*)$ ]] \
     || die "no stable vN.N tag found in upstream: ${upstream_tag:-<empty>}"
   upstream_version="${BASH_REMATCH[1]}"
@@ -98,9 +100,15 @@ main() {
   trap 'rm -rf "$download_dir"' EXIT
   archive_path="$download_dir/upstream-${upstream_version}.tar.gz"
 
-  curl --fail --location --silent --show-error \
-    --retry 3 --retry-delay 2 \
-    "$archive_url" --output "$archive_path"
+  # El github.token del Actions no cruza repos: para la fuente privada de un hijo
+  # (ravn-home-common) el archive del tag da 404 anónimo y mata el run. Con una
+  # credencial a mano (GH_TOKEN, ya exportado por el workflow) va en el header;
+  # sin ella, la descarga anónima de fuentes públicas sigue igual (issue #15).
+  curl_args=(--fail --location --silent --show-error --retry 3 --retry-delay 2)
+  if [[ -n "${GH_TOKEN:-}" ]]; then
+    curl_args+=(--header "Authorization: Bearer ${GH_TOKEN}")
+  fi
+  curl "${curl_args[@]}" "$archive_url" --output "$archive_path"
   archive_checksum="$(sha256sum "$archive_path" | awk '{print $1}')"
   [[ $archive_checksum =~ ^[[:xdigit:]]{64}$ ]] \
     || die 'failed to calculate a valid SHA-256 checksum for the upstream archive.'
