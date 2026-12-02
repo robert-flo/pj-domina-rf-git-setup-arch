@@ -27,7 +27,7 @@ canal_de_paquete() {
 }
 
 main() {
-  local canal dir keyfile key_id canal_dir f pkg_file log
+  local canal keyfile key_fpr canal_dir f pkg_file log import_status
   local archivos=()
 
   (( $# >= 1 )) || die "uso: publicar.sh <pkg.tar.zst>..."
@@ -45,6 +45,7 @@ main() {
   : "${GPG_PRIVATE_KEY:?"FALTA GPG_PRIVATE_KEY: el runbook-secrets-empaquetado-arch.md de pj-template trae cómo cargarla"}"
   GPG_PASSPHRASE="${GPG_PASSPHRASE:-}"
 
+  # dir no es local: el trap EXIT corre al salir del script, ya fuera de main.
   dir="$(mktemp -d "${TMPDIR:-/tmp}/publicar.XXXXXX")"
   trap 'rm -rf "$dir"' EXIT
 
@@ -87,12 +88,16 @@ main() {
   cp -f "$canal_dir/omarchy.files" "$canal_dir/omarchy-personal.files"
   export GNUPGHOME="$dir/gnupg"
   mkdir -m 700 "$GNUPGHOME"
-  printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --quiet --import
-  key_id="$(gpg --list-secret-keys --with-colons | awk -F: '$1=="sec"{print $5; exit}')"
-  [[ -n $key_id ]] || die "no se pudo importar GPG_PRIVATE_KEY"
+  # Huella de la clave recién importada (IMPORT_OK). Nunca la primera secreta del
+  # keyring: si ya hubiera otra, firmaría con la equivocada (issue #21).
+  import_status="$(printf '%s\n' "$GPG_PRIVATE_KEY" \
+    | gpg --batch --quiet --status-fd 1 --import 2>/dev/null || true)"
+  key_fpr="$(printf '%s\n' "$import_status" \
+    | awk '/^\[GNUPG:\] IMPORT_OK /{print $4; exit}')"
+  [[ -n $key_fpr ]] || die "no se pudo importar GPG_PRIVATE_KEY"
   for f in omarchy.db omarchy.files omarchy-personal.db omarchy-personal.files; do
     gpg --batch --yes --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE" \
-      --detach-sign --armor --local-user "$key_id" "$canal_dir/$f"
+      --detach-sign --armor --local-user "$key_fpr" "$canal_dir/$f"
   done
 
   # 5. Publicar de verdad: commit y push a gh-pages.
