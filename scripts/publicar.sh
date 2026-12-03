@@ -56,6 +56,7 @@ main() {
 
   # 2. El canal gh-pages, con la deploy key (nunca el PAT: el runbook lo prohíbe).
   keyfile="$dir/ssh/deploy_key"
+  mkdir -m 700 "$dir/ssh"
   umask 077
   printf '%s\n' "$SSH_DEPLOY_KEY" > "$keyfile"
   umask 022
