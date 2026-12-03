@@ -38,8 +38,8 @@ main() {
   done
   pkg_file="${archivos[0]}"
 
-  canal="$(canal_de_paquete)"
-  [[ $canal =~ ^[a-z0-9][a-z0-9._-]*$ ]] || die "canal inválido en paquete.yml: $canal"
+  canal="${CANAL:-$(canal_de_paquete)}"
+  [[ $canal =~ ^[a-z0-9][a-z0-9._-]*$ ]] || die "canal inválido: $canal"
 
   : "${SSH_DEPLOY_KEY:?"FALTA SSH_DEPLOY_KEY: el runbook-secrets-empaquetado-arch.md de pj-template trae cómo cargarla"}"
   : "${GPG_PRIVATE_KEY:?"FALTA GPG_PRIVATE_KEY: el runbook-secrets-empaquetado-arch.md de pj-template trae cómo cargarla"}"
