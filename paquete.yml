@@ -1,7 +1,7 @@
 pkgname: git-setup
 fuente: robert-flo/pj-domina-rf-git-setup
 canal: stable
-template_ref: "16c14546038f72b5c05a53cdc8bcfef66125e5df"
+template_ref: "bf18cbd7b1ac97acc30a531ee39a4c922dd4b61e"
 extras:
   - git-setup
   - docs/research/t3code-aur-upstream-automation.md

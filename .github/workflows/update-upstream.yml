@@ -1,15 +1,29 @@
 # Lo manda robert-flo/pj-template-arch (plantillas/hijo/workflows/update-upstream.yml); no lo
 # edites en el hijo: ./pa lo regenera con la fuente y el pkgname de paquete.yml.
-# T3 (issue #11): ciclo completo, el único driver es el cron 25 6 * * *: check + update + build +
-# install-test + artifact + commit, y solo si el cron encontró un cambio, publicación al canal de
-# paquete.yml en omarchy-personal-repo con scripts/publicar.sh (toolkit de omarchy-pkgs). El
-# workflow_dispatch repite todo menos publicar: a mano nunca sale al canal.
+# T3 (issue #11): ciclo completo: check + update + build + install-test + artifact + commit.
+# El cron 25 6 * * * publica automáticamente si encontró un cambio. El workflow_dispatch NO
+# publica por defecto: con inputs.publish=true publica al canal (inputs.channel permite uno
+# alternativo, p. ej. testing) y con inputs.force=true recompila y sube pkgrel aunque upstream
+# no haya cambiado. La publicación usa scripts/publicar.sh (toolkit de omarchy-pkgs).
 name: Update package from upstream release
 
 on:
   schedule:
     - cron: "25 6 * * *"
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publicar al canal al terminar (además del cron)"
+        type: boolean
+        default: false
+      force:
+        description: "Compilar y publicar aunque upstream no haya cambiado (sube pkgrel)"
+        type: boolean
+        default: false
+      channel:
+        description: "Canal destino opcional (ej. testing). Vacío = el de paquete.yml"
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -61,7 +75,7 @@ jobs:
           scripts/check_upstream.sh
 
       - name: Report unchanged package
-        if: steps.check.outputs.changed != 'true'
+        if: steps.check.outputs.changed != 'true' && !inputs.force
         run: |
           if [ "${{ steps.check.outputs.sin_tags }}" = "true" ]; then
             echo "La fuente no tiene tags estables todavía: nada que actualizar ni publicar."
@@ -70,7 +84,7 @@ jobs:
           fi
 
       - name: Update PKGBUILD
-        if: steps.check.outputs.changed == 'true'
+        if: steps.check.outputs.changed == 'true' || inputs.force
         id: update
         env:
           UPSTREAM_VERSION: ${{ steps.check.outputs.upstream_version }}
@@ -80,28 +94,28 @@ jobs:
           scripts/update_package.sh
 
       - name: Create non-root package builder
-        if: steps.check.outputs.changed == 'true'
+        if: steps.check.outputs.changed == 'true' || inputs.force
         run: |
           set -Eeuo pipefail
           useradd --create-home builder
           chown -R builder:builder "$GITHUB_WORKSPACE"
 
       - name: Regenerate .SRCINFO
-        if: steps.check.outputs.changed == 'true'
+        if: steps.check.outputs.changed == 'true' || inputs.force
         run: |
           set -Eeuo pipefail
           su builder --shell /bin/bash --command \
             "cd '$GITHUB_WORKSPACE' && makepkg --printsrcinfo > .SRCINFO"
 
       - name: Build package
-        if: steps.check.outputs.changed == 'true'
+        if: steps.check.outputs.changed == 'true' || inputs.force
         run: |
           set -Eeuo pipefail
           su builder --shell /bin/bash --command \
             "cd '$GITHUB_WORKSPACE' && makepkg --force --nodeps --noconfirm"
 
       - name: Install-test the built package
-        if: steps.check.outputs.changed == 'true'
+        if: steps.check.outputs.changed == 'true' || inputs.force
         run: |
           set -Eeuo pipefail
           pkg_files=( ./*.pkg.tar.zst )
@@ -115,7 +129,7 @@ jobs:
           pacman -Q "git-setup"
 
       - name: Upload package artifact
-        if: steps.check.outputs.changed == 'true'
+        if: steps.check.outputs.changed == 'true' || inputs.force
         uses: actions/upload-artifact@v4
         with:
           name: "git-setup-${{ steps.update.outputs.pkgver }}-${{ steps.update.outputs.pkgrel }}"
@@ -123,7 +137,7 @@ jobs:
           path: "*.pkg.tar.zst"
 
       - name: Commit package metadata
-        if: steps.check.outputs.changed == 'true'
+        if: steps.check.outputs.changed == 'true' || inputs.force
         env:
           PKGVER: ${{ steps.update.outputs.pkgver }}
           PKGREL: ${{ steps.update.outputs.pkgrel }}
@@ -146,11 +160,12 @@ jobs:
           git -C "$GITHUB_WORKSPACE" push origin "HEAD:$GITHUB_REF_NAME"
 
       - name: Publish to the package channel
-        # Solo el cron publica (issue #11): workflow_dispatch compila, instala y sube el artifact,
-        # pero la publicación al canal nunca corre a mano. La aserción estática de
-        # tests/test-publicar.sh mira esta condición exacta.
-        if: steps.check.outputs.changed == 'true' && github.event_name == 'schedule'
+        # El cron publica solo; el dispatch publica únicamente con inputs.publish=true.
+        # inputs.force permite publicar una recompilación sin cambio de upstream.
+        # La aserción estática de tests/test-publicar.sh mira esta condición exacta.
+        if: (github.event_name == 'schedule' || inputs.publish) && (steps.check.outputs.changed == 'true' || inputs.force)
         env:
+          CANAL: ${{ inputs.channel }}
           SSH_DEPLOY_KEY: ${{ secrets.SSH_DEPLOY_KEY }}
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
