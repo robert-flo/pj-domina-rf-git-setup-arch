@@ -97,8 +97,11 @@ main() {
     | awk '/^\[GNUPG:\] IMPORT_OK /{print $4; exit}')"
   [[ -n $key_fpr ]] || die "no se pudo importar GPG_PRIVATE_KEY"
   for f in omarchy.db omarchy.files omarchy-personal.db omarchy-personal.files; do
+    # --armor sin --output escribe $f.asc, que pacman no lee: la firma tiene
+    # que quedar en $f.sig o el DB nuevo viaja con la firma vieja.
+    rm -f "$canal_dir/$f.asc"
     gpg --batch --yes --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE" \
-      --detach-sign --armor --local-user "$key_fpr" "$canal_dir/$f"
+      --detach-sign --armor --output "$canal_dir/$f.sig" --local-user "$key_fpr" "$canal_dir/$f"
   done
 
   # 5. Publicar de verdad: commit y push a gh-pages.
