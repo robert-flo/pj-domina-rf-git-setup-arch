@@ -107,6 +107,41 @@ jobs:
           su builder --shell /bin/bash --command \
             "cd '$GITHUB_WORKSPACE' && makepkg --printsrcinfo > .SRCINFO"
 
+      - name: Install build dependencies
+        if: steps.check.outputs.changed == 'true' || inputs.force
+        run: |
+          set -Eeuo pipefail
+          if [[ ! -f .SRCINFO ]]; then
+            echo "No encuentro .SRCINFO para resolver makedepends." >&2
+            exit 1
+          fi
+          arch="$(uname -m)"
+          mapfile -t makedeps < <(
+            awk -v arch="$arch" '
+              BEGIN { target = "makedepends_" arch }
+              {
+                line = $0
+                sub(/^[[:space:]]+/, "", line)
+                sub(/[[:space:]]+$/, "", line)
+                pos = index(line, "=")
+                if (pos == 0) next
+                key = substr(line, 1, pos - 1)
+                sub(/[[:space:]]+$/, "", key)
+                if (key != "makedepends" && key != target) next
+                val = substr(line, pos + 1)
+                sub(/^[[:space:]]+/, "", val)
+                sub(/[<>=].*$/, "", val)
+                sub(/[[:space:]]+$/, "", val)
+                if (val != "" && !seen[val]++) print val
+              }
+            ' .SRCINFO
+          )
+          if (( ${#makedeps[@]} == 0 )); then
+            echo "No makedepends declared in .SRCINFO; skipping."
+            exit 0
+          fi
+          pacman -S --noconfirm --needed "${makedeps[@]}"
+
       - name: Build package
         if: steps.check.outputs.changed == 'true' || inputs.force
         run: |
