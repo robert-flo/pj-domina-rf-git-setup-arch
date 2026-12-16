@@ -82,7 +82,7 @@ guard_4c() { # guard_4c <vendored> <pkgname>
     printf '4c: el primer exec del wrapper esta en la linea %s\n' "$first" >&2
     return 1
   fi
-  if grep -vE '/opt/' < <(awk '/^[[:space:]]*exec /{ print $2 }' "$vendored") | grep -q .; then
+  if [[ -n "$(awk '/^[[:space:]]*exec /{ print $2 }' "$vendored" | grep -vE '/opt/' || true)" ]]; then
     printf '4c: una linea exec del wrapper no apunta a /opt/\n' >&2
     return 1
   fi
