@@ -4,7 +4,8 @@
 # El cron 25 6 * * * publica automáticamente si encontró un cambio. El workflow_dispatch NO
 # publica por defecto: con inputs.publish=true publica al canal (inputs.channel permite uno
 # alternativo, p. ej. testing) y con inputs.force=true recompila y sube pkgrel aunque upstream
-# no haya cambiado. La publicación usa scripts/publicar.sh (toolkit de omarchy-pkgs).
+# no haya cambiado. La publicación se delega a robert-flo/omarchy-personal-repo (ADR 0007)
+# mediante scripts/publicar.sh, sin secretos SSH ni GPG en el hijo.
 name: Update package from upstream release
 
 on:
@@ -59,8 +60,7 @@ jobs:
       - name: Install automation tooling
         run: |
           set -Eeuo pipefail
-          # rclone/gnupg/openssh los pide scripts/publicar.sh; solo se usan en el run del cron.
-          pacman -Syu --noconfirm --needed curl github-cli jq rclone gnupg openssh
+          pacman -Syu --noconfirm --needed curl github-cli jq
 
       - name: "Check latest stable release of git-setup"
         id: check
@@ -106,6 +106,41 @@ jobs:
           set -Eeuo pipefail
           su builder --shell /bin/bash --command \
             "cd '$GITHUB_WORKSPACE' && makepkg --printsrcinfo > .SRCINFO"
+
+      - name: Install build dependencies
+        if: steps.check.outputs.changed == 'true' || inputs.force
+        run: |
+          set -Eeuo pipefail
+          if [[ ! -f .SRCINFO ]]; then
+            echo "No encuentro .SRCINFO para resolver makedepends." >&2
+            exit 1
+          fi
+          arch="$(uname -m)"
+          mapfile -t makedeps < <(
+            awk -v arch="$arch" '
+              BEGIN { target = "makedepends_" arch }
+              {
+                line = $0
+                sub(/^[[:space:]]+/, "", line)
+                sub(/[[:space:]]+$/, "", line)
+                pos = index(line, "=")
+                if (pos == 0) next
+                key = substr(line, 1, pos - 1)
+                sub(/[[:space:]]+$/, "", key)
+                if (key != "makedepends" && key != target) next
+                val = substr(line, pos + 1)
+                sub(/^[[:space:]]+/, "", val)
+                sub(/[<>=].*$/, "", val)
+                sub(/[[:space:]]+$/, "", val)
+                if (val != "" && !seen[val]++) print val
+              }
+            ' .SRCINFO
+          )
+          if (( ${#makedeps[@]} == 0 )); then
+            echo "No makedepends declared in .SRCINFO; skipping."
+            exit 0
+          fi
+          pacman -S --noconfirm --needed "${makedeps[@]}"
 
       - name: Build package
         if: steps.check.outputs.changed == 'true' || inputs.force
@@ -162,13 +197,13 @@ jobs:
       - name: Publish to the package channel
         # El cron publica solo; el dispatch publica únicamente con inputs.publish=true.
         # inputs.force permite publicar una recompilación sin cambio de upstream.
+        # La publicación se delega a robert-flo/omarchy-personal-repo (ADR 0007): cero secretos
+        # SSH/GPG en el hijo; PJ_TEMPLATE_TOKEN es opcional para disparo inmediato de sync.
         # La aserción estática de tests/test-publicar.sh mira esta condición exacta.
         if: (github.event_name == 'schedule' || inputs.publish) && (steps.check.outputs.changed == 'true' || inputs.force)
         env:
           CANAL: ${{ inputs.channel }}
-          SSH_DEPLOY_KEY: ${{ secrets.SSH_DEPLOY_KEY }}
-          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
-          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          PUBLISH_TOKEN: ${{ secrets.PJ_TEMPLATE_TOKEN }}
         run: |
           set -Eeuo pipefail
           scripts/publicar.sh ./*.pkg.tar.zst
